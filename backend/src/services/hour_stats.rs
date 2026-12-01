@@ -1,4 +1,5 @@
-use chrono::Timelike;
+use chrono::{DateTime, Timelike, Utc};
+use chrono_tz::Europe::Stockholm;
 use uuid::Uuid;
 
 use crate::{
@@ -29,29 +30,29 @@ impl HourStatsService {
   }
 }
 
+/// Minutes spent per hour of the day, in Swedish time.
 fn calculate_hour_stats(sessions: &[UserSession]) -> Vec<u32> {
-  let mut hour_stats = vec![0; 24];
+  let mut millis_per_hour = [0; 24];
 
   for session in sessions {
-    let start_hour = session.start_time.hour();
+    let mut time = session.start_time;
 
-    // If session is within an hour, only get minute diff
-    if start_hour == session.end_time.hour() {
-      hour_stats[start_hour as usize] +=
-        (session.end_time - session.start_time).num_minutes() as u32;
-      continue;
+    // Walk through the session one clock hour at a time
+    while time < session.end_time {
+      // Swedish time is a whole number of hours from UTC, so the hours start at the same instants
+      let next_hour =
+        DateTime::<Utc>::from_timestamp((time.timestamp().div_euclid(3600) + 1) * 3600, 0)
+          .expect("Session time out of range");
+      let chunk_end = next_hour.min(session.end_time);
+      let hour = time.with_timezone(&Stockholm).hour() as usize;
+
+      millis_per_hour[hour] += (chunk_end - time).num_milliseconds();
+      time = chunk_end;
     }
-
-    let end_hour = session.end_time.hour();
-    let middle_hours = start_hour + 1..end_hour;
-
-    hour_stats[start_hour as usize] += 59 - session.start_time.minute();
-    for hour in middle_hours {
-      hour_stats[hour as usize] += 60;
-    }
-
-    hour_stats[end_hour as usize] += session.end_time.minute() + 1;
   }
 
-  hour_stats
+  millis_per_hour
+    .iter()
+    .map(|millis| (millis / 60_000) as u32)
+    .collect()
 }
